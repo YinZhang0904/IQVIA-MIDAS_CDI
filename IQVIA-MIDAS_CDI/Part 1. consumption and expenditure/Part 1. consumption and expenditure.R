@@ -1,6 +1,6 @@
 ### Title: Consumption and expenditure on fidaxomicin and oral vancomycin for Clostridioides difficile infection: a 12-year longitudinal study of 43 countries and regions
 ### Author: Yin Zhang
-### Last revision: 2025/10/3
+### Last revision: 2025/10/9
 
 #0. Download---
 my_custom_name_repair <- function(x) tolower(gsub("\\.{1,}",'\\.',gsub("\n|  ", "", make.names(x))))
@@ -972,9 +972,57 @@ vanc_yearly <- vanc_long %>%
 #2.1.3 vanc consumption CAGR_by country------
 vanc_yearly$year <- as.numeric(vanc_yearly$year)
 
+bootstrap_cagr_c_v <- function(df, n_boot = 1000, seed = 123) {
+  set.seed(seed)
+  
+  df <- df %>%
+    arrange(year) %>%
+    filter(yearly_drug_usage > 0)
+  
+  if (nrow(df) < 2) {
+    return(tibble(
+      CAGR_point = NA_real_,
+      CAGR_mean  = NA_real_,
+      CI_lower   = NA_real_,
+      CI_upper   = NA_real_
+    ))
+  }
+  
+  start_year <- min(df$year)
+  end_year <- max(df$year)
+  n <- end_year - start_year + 1
+  
+  # CAGR
+  BV <- df %>% filter(year == start_year) %>% pull(yearly_drug_usage)
+  EV <- df %>% filter(year == end_year)   %>% pull(yearly_drug_usage)
+  
+  cagr_point <- (EV / BV)^(1 / (n - 1)) - 1
+  
+  # Bootstrap 
+  cagr_samples <- replicate(n_boot, {
+    noise <- rnorm(nrow(df), mean = 0, sd = sd(df$yearly_drug_usage) * 0.05)
+    boot_usage <- df$yearly_drug_usage + noise
+    boot_usage <- pmax(boot_usage, 0.005)  
+    
+    BV_boot <- boot_usage[df$year == start_year]
+    EV_boot <- boot_usage[df$year == end_year]
+    
+    (EV_boot / BV_boot)^(1 / (n - 1)) - 1
+  })
+  
+  tibble(
+    CAGR_point = cagr_point * 100,
+    CAGR_mean  = mean(cagr_samples) * 100,
+    CI_lower   = quantile(cagr_samples, 0.025) * 100,
+    CI_upper   = quantile(cagr_samples, 0.975) * 100
+  )
+}
+
+
+
 cagr_by_country <- vanc_yearly %>%
   group_by(country) %>%
-  group_modify(~ bootstrap_cagr(.x, n_boot = 1000)) %>%
+  group_modify(~ bootstrap_cagr_c_v (.x, n_boot = 1000)) %>%
   ungroup()
 
 View(cagr_by_country)
